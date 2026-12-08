@@ -1,0 +1,456 @@
+Predicting Visual Acuity Groups from OCT 
+Biomarkers in Neovascular AMD
+Muhammad Awais (051), Abdul Rafay (005)
+Machine Learning Lab, Bahria University Islamabad
+Abstract:  We  develop  a  four-class  ordinal  classifier  for 
+grouped  visual  acuity  (grouped_VA)  using  OCT-derived 
+retinal volumes, visit information, and demographics from 
+the Moorfields AMD project dataset. The classes are 0-35, 
+36-52,  53-69,  and  ge70.  We  remove  rows  that  cannot 
+support  supervised  learning,  split  by  patient  ID,  and  fit 
+numeric scaling and categorical encoders on training data 
+only.  We  compare  five  classifiers,  add  GaussianNB  as  a 
+baseline,  and  test  deterministic  fluid  and  PED  features 
+derived from the current scan. HistGradientBoosting with 
+the engineered features is selected by validation macro-F1. 
+We also package the saved preprocessing and model in a 
+Tkinter application that reports class probabilities. Exact-
+class  performance  is  moderate,  while  adjacent-class 
+accuracy  is  higher.  This  is  an  educational  model,  not  a 
+clinical tool.
+I. INTRODUCTION
+We use the project CSV to predict grouped_VA from 
+the  current  OCT  visit  and  patient  demographics.  The 
+target has four ordered bins, from 0-35 through ge70. The 
+problem is challenging because each patient contributes 
+repeated visits, volumes are highly skewed, and adjacent 
+VA bins can overlap. We therefore keep all visits and both 
+eyes from one patient in the same split.
+A. Dataset and Preprocessing
+The  supplied  AMD_longitudinal_MEH_v4.csv 
+contains  169,716  rows  and  16  columns  from  3,359 
+patients. Each row represents an OCT visit for one eye. 
+Inputs include DaysSinceBaseline, Eye, FirstTreatedEye, 
+Gender,  grouped_ethnicity,  grouped_age,  eight  OCT 
+volume fields, and grouped_VA. The volume fields are 
+Neurosensory, RPE, IRF, SRF, SHRM, Drusenoid_PED, 
+Serous_PED, and Fibrovascular_PED.
+IRF and SRF represent intraretinal and subretinal fluid; 
+SHRM  is  subretinal  hyperreflective  material;  PED  is 
+pigment  epithelial  detachment,  represented  here  by 
+drusenoid,  serous,  and  fibrovascular  components. 
+Neurosensory  retina  and  RPE  are  anatomical  volumes. 
+The  paper  by  Moraes  et  al.  describes  automated 
+volumetric  analysis  of  these  OCT  biomarkers  in  a 
+Moorfields  neovascular  AMD  cohort  [1].  In  the  raw 
+project  file,  the  non-missing  target  counts  were 
+ge70=65,534,  53-69=35,811,  0-35=24,546,  and  36-
+52=15,850; 27,975 targets were missing.
+Before cleaning, 27,975 rows had no target and 32,337 
+rows had  all  eight OCT volumes missing.  Gender and 
+FirstTreatedEye  had  15  and  15  missing  entries, 
+grouped_age had 16, and 577 exact duplicate rows were 
+present. Many patient-visit-eye keys repeated. These 577 
+exact duplicates did not remain until the exact-duplicate 
+step because earlier ordered filters had already removed 
+them.
+We applied the cleaning rules in the specified order. 
+Dropping  missing  grouped_VA  removed  27,975  rows; 
+dropping  rows  with  missing  OCT  volumes  removed 
+26,409; missing Gender, FirstTreatedEye, or grouped_age 
+removed  0;  exact-duplicate  removal  then  removed  0. 
+Keeping the first row for each (ID, DaysSinceBaseline, 
+Eye) removed 10,770 rows, with 0 repeated groups having 
+conflicting labels. Removing zero Neurosensory or RPE 
+volumes removed 15 more rows. The final 104,547-row 
+dataframe has no missing values. We applied log1p to 
+each  OCT  volume,  retained  its  raw  copy,  and  fit 
+StandardScaler  on  log-transformed  volumes  and 
+DaysSinceBaseline  using  training  data  only.  Eye, 
+FirstTreatedEye,  Gender,  and  grouped_ethnicity  were 
+one-hot encoded; grouped_age was ordinal encoded from 
+50-59  to  ge80;  grouped_VA  was  label-encoded  in  the 
+explicit order 0-35, 36-52, 53-69, ge70. [3]
+We  assigned  patients,  not  rows,  to  70/20/10  train, 
+validation,  and  test  sets.  The  split  code  uses 
+random_state=2025  and  selects  the  closest  class-
+proportion match from 200 grouped candidates. Table I 
+reports the saved split sizes and class proportions. We 
+verified  zero patient-ID overlap  and that the  split files 
+cover all 3,212 retained patients. [2]
+TABLE I. PATIENT-LEVEL SPLIT SIZE AND TARGET PROPORTIONS 
+(CLASS ORDER: 0-35 / 36-52 / 53-69 / GE70).
+Set Rows / patients Class proportions (%)
+Train 73,623 / 2,248 14.53 / 11.15 / 25.82 / 48.50%
+Validation 20,909 / 642 13.81 / 11.37 / 25.64 / 49.18%
+Test 10,015 / 322 14.61 / 11.11 / 25.50 / 48.78%
+Clean total 104,547 / 3,212 14.40 / 11.19 / 25.75 / 48.66%
+II. EXPLORATORY DATA ANALYSIS
+A. Figures and Tables
+The target-distribution plot in Fig. 1 shows that the four 
+classes remain in similar proportions across the patient-
+level  sets.  ge70  is  the  largest  group  and  36-52  is  the 
+smallest.  This  makes  accuracy  alone  insufficient  for 
+model  selection,  so  we  use  macro-F1  as  the  primary 
+validation metric.
+Figure 1. Target class distribution in the patient-level train, validation, 
+and test sets.
+
+Figures  2  and  3  compare  each  raw  volume  with  its 
+log1p-transformed version. In the raw histograms, IRF, 
+SRF, SHRM, and PED components have many zeros and 
+long right tails. The log transform compresses large values 
+and makes the nonzero ranges easier to inspect; it does not 
+remove the zero mass. [5]
+Figure 2. Raw OCT volume histograms before transformation.
+Figure 3. OCT volume histograms after log1p transformation.
+The  training-set  boxplots  in  Fig.  4  show  increasing 
+median  Neurosensory  and RPE  volumes  toward higher 
+VA groups, but the distributions overlap. IRF and SRF are 
+concentrated near zero with long tails, so their medians 
+alone do not separate the target groups. The heatmap in 
+Fig. 5 shows correlated OCT volumes, particularly among 
+anatomical  and  exudative  measures;  this  is  descriptive 
+correlation, not evidence that one volume causes another. 
+Figure 6 compares grouped VA across age and gender: 
+age bins show different class proportions, while the two 
+gender distributions are broadly similar. [5]
+Figure 4. Key raw OCT volumes by grouped_VA in the training set.
+Figure 5. Pearson correlations of log1p OCT volumes and 
+DaysSinceBaseline in training data.
+Figure 6. Grouped visual-acuity proportions by age and gender.
+B. References
+Moraes  et  al.  studied  longitudinal  OCT-derived 
+volumes  during  anti-VEGF  treatment  for  neovascular 
+AMD and included IRF, SRF, PED, SHRM, neurosensory 
+retina, and RPE among the analyzed features [1]. Their 
+paper provides context for using automated retinal-volume 
+measurements.  Our  task  is  different:  we  classify 
+grouped_VA from the project CSV rather than estimating 
+treatment response, and we make no clinical claims.
+We use the Moorfields AMD database as the source 
+named  in  the  project  materials.  The  paper  describes  a 
+related Moorfields cohort and segmented biomarkers; its 
+cohort counts and treatment analyses are not substituted 
+for the row and patient counts in our project CSV [1].
+
+We exclude ID and grouped_VA from the model input. 
+The  visit-level  input  uses  the  current  scan, 
+DaysSinceBaseline,  eye,  and  demographics  only.  In 
+particular, we do not use grouped_VA from any earlier 
+visit, because that information would not be available in 
+the GUI.
+The target labels are ordered as 0-35 < 36-52 < 53-69 < 
+ge70. We preserve this order in the saved label encoder so 
+the  ordinal  within-one-class  evaluation  compares 
+neighboring groups consistently.
+C. Abbreviations and Acronyms
+OCT means optical coherence tomography; VA means 
+visual  acuity;  AMD  means  age-related  macular 
+degeneration. IRF is intraretinal fluid, SRF is subretinal 
+fluid, SHRM is subretinal hyperreflective material, PED is 
+pigment epithelial detachment, and RPE is retinal pigment 
+epithelium. The Neurosensory field refers to segmented 
+neurosensory-retina volume.
+D. Equations
+We  added  six  deterministic  features  using  only 
+measurements from the current visit. Total fluid is the sum 
+of  IRF  and  SRF;  total  PED  is  the  sum  of  its  three 
+components.  We  also  calculated  fluid-to-Neurosensory 
+and  SHRM-to-total-PED  ratios  with  epsilon=1e-8,  and 
+log1p  versions  of  both  totals.  These  calculations  are 
+applied  after  the  original  preprocessing  and  require  no 
+fitted parameters. [4]
+total_fluid = IRF + SRF; total_PED = Drusenoid_PED + 
+Serous_PED + Fibrovascular_PED (1)
+fluid_ratio = total_fluid/(Neurosensory + epsilon); 
+SHRM_ratio = SHRM/(total_PED + epsilon) (2)
+log_total_fluid = log1p(total_fluid); log_total_PED = 
+log1p(total_PED), epsilon = 1e-8 (3)
+For  evaluation,  the  within-one-class  score  counts  a 
+prediction  as acceptable for this ordinal task when the 
+encoded predicted class is the true class or one adjacent 
+class.  Macro  averages  weight  the  four  classes  equally; 
+weighted F1 weights each class by its support. Balanced 
+accuracy is the mean per-class recall.
+within_one_class = mean(abs(y_pred - y_true) <= 1) (4)
+E. Model Development and Evaluation
+We compared SVC with an RBF kernel, KNN, Random 
+Forest,  Decision  Tree,  and  HistGradientBoosting,  then 
+added  GaussianNB  as  a  baseline.  The  original-feature 
+grids were: SVM C={1,10}, gamma={scale,0.01}; KNN 
+neighbors={5,11},  weights={uniform,distance}, 
+metric={minkowski,manhattan};  Random  Forest 
+estimators={100,200}, depth={None,20}, leaf size={1,5}, 
+max_features={sqrt,0.5};  Decision  Tree 
+depth={10,None},  leaf  size={1,5}, 
+criterion={gini,entropy};  HistGradientBoosting 
+learning_rate={0.05,0.1},  depth={None,10}, 
+max_iter={100,200}.  The  SVM  grid  was  tuned  on  a 
+stratified 15,000-row sample and the best SVM was refit 
+on  all  training  rows.  Class  balancing  was  used  where 
+supported;  GaussianNB  used  balanced  sample  weights, 
+while KNN has no class_weight parameter. [2]
+We selected baseline settings by validation macro-F1 
+only.  The  best  settings  were  SVM  C=10  and 
+gamma=scale; KNN with 5 neighbors, uniform weights, 
+and Manhattan distance; Random Forest with 100 trees, 
+depth 20, minimum leaf 5,  and  sqrt features; Decision 
+Tree with entropy, depth 10, and minimum leaf 5; and 
+HistGradientBoosting with learning_rate=0.05, unlimited 
+depth, and 200 iterations. The second experiment retained 
+the  same  patient  split  and  appended  total_fluid, 
+total_PED, their ratios, and log1p totals. Its wider grids 
+were  Random  Forest  estimators={100,200}, 
+depth={None,12,24},  leaf  size={1,5,10}, 
+max_features={sqrt,0.5};  and  HistGradientBoosting 
+learning_rate={0.03,0.07,0.12},  depth={3,6,None},  leaf 
+size={20,50},  max_iter={100,200,300}.  HGB  used 
+early_stopping=True,  validation_fraction=0.1,  and 
+n_iter_no_change=20.  The  engineered  Random  Forest 
+selected 200 trees, depth 12, minimum leaf 5, and sqrt 
+features. Table II and Fig. 7 show the validation changes; 
+Fig. 8 compares validation macro-F1 and train-validation 
+gaps. Table III contains every requested metric for each 
+model and split. No previous-visit VA value entered the 
+engineered feature set. [2]
+Figure 7. Validation scores for original and engineered Random Forest 
+and HistGradientBoosting features.
+TABLE II. VALIDATION COMPARISON FOR THE FEATURE-
+ENGINEERING EXPERIMENT.
+Model / features Macro- F1 Accuracy Within one
+Random Forest / original 0.4813 0.5470 0.8843
+Random Forest / engineered 0.4847 0.5370 0.8862
+HistGradientBoosting / 
+original 0.4813 0.5404 0.8804
+HistGradientBoosting / 
+engineered 0.4869 0.5434 0.8800
+Figure 8. Validation macro-F1 and train-versus-validation macro-F1 
+by candidate model.
+Table III is the complete saved comparison. It reports 
+accuracy,  balanced  accuracy,  macro  precision,  macro 
+recall,  macro-F1,  weighted  F1,  and  within-one-class 
+accuracy for train, validation, and test. Values are rounded 
+consistently  to  four  decimals.  HGB  means 
+HistGradientBoosting,  RF  means  Random  Forest,  and 
+eng. denotes the six deterministic engineered features. The 
+
+test  columns  are  evaluation  only;  the  validation  split 
+determined model selection.
+TABLE III. ALL TRAIN, VALIDATION, AND TEST METRICS PLUS 
+ELAPSED SEARCH/FIT TIME FOR THE EIGHT COMPARED CANDIDATES.
+Model Metric Train Validat ion Test
+HGB (eng.) Accuracy 0.6139 0.5434 0.5400
+HGB (eng.) Balanced acc. 0.5987 0.4982 0.4873
+HGB (eng.) Macro precision 0.5668 0.4844 0.4781
+HGB (eng.) Macro recall 0.5987 0.4982 0.4873
+HGB (eng.) Macro F1 0.5754 0.4869 0.4777
+HGB (eng.) Weighted F1 0.6236 0.5564 0.5534
+HGB (eng.) Within-one acc. 0.8948 0.8800 0.8634
+HGB (eng.) Elapsed search/fit (s) 510.3 - -
+RF (eng.) Accuracy 0.6901 0.5370 0.5341
+RF (eng.) Balanced acc. 0.7005 0.4938 0.4756
+RF (eng.) Macro precision 0.6547 0.4832 0.4666
+RF (eng.) Macro recall 0.7005 0.4938 0.4756
+RF (eng.) Macro F1 0.6703 0.4847 0.4684
+RF (eng.) Weighted F1 0.6955 0.5509 0.5459
+RF (eng.) Within-one acc. 0.9066 0.8862 0.8713
+RF (eng.) Elapsed search/fit (s) 405.2 - -
+HGB Accuracy 0.6615 0.5404 0.5418
+HGB Balanced acc. 0.6542 0.4914 0.4909
+HGB Macro precision 0.6167 0.4785 0.4790
+HGB Macro recall 0.6542 0.4914 0.4909
+HGB Macro F1 0.6286 0.4813 0.4805
+HGB Weighted F1 0.6688 0.5530 0.5538
+HGB Within-one acc. 0.9064 0.8804 0.8603
+HGB Elapsed search/fit (s) 65.3 - -
+RF Accuracy 0.8775 0.5470 0.5448
+RF Balanced acc. 0.9041 0.4889 0.4727
+RF Macro precision 0.8551 0.4768 0.4612
+RF Macro recall 0.9041 0.4889 0.4727
+RF Macro F1 0.8764 0.4813 0.4659
+RF Weighted F1 0.8779 0.5540 0.5498
+RF Within-one acc. 0.9516 0.8843 0.8690
+RF Elapsed search/fit (s) 144.3 - -
+SVM Accuracy 0.5449 0.5388 0.5311
+SVM Balanced acc. 0.4696 0.4575 0.4493
+SVM Macro precision 0.4760 0.4772 0.4623
+SVM Macro recall 0.4696 0.4575 0.4493
+SVM Macro F1 0.4725 0.4657 0.4549
+SVM Weighted F1 0.5467 0.5415 0.5323
+SVM Within-one acc. 0.8824 0.8893 0.8728
+SVM Elapsed search/fit (s) 416.1 - -
+Decision Tree Accuracy 0.5658 0.5050 0.4988
+Decision Tree Balanced acc. 0.5562 0.4635 0.4502
+Decision Tree Macro precision 0.5311 0.4597 0.4499
+Decision Tree Macro recall 0.5562 0.4635 0.4502
+Decision Tree Macro F1 0.5309 0.4540 0.4424
+Decision Tree Weighted F1 0.5808 0.5257 0.5192
+Decision Tree Within-one acc. 0.8778 0.8526 0.8449
+Decision Tree Elapsed search/fit (s) 13.8 - -
+KNN Accuracy 0.7043 0.5177 0.5148
+KNN Balanced acc. 0.6368 0.4223 0.4167
+KNN Macro precision 0.6537 0.4194 0.4142
+KNN Macro recall 0.6368 0.4223 0.4167
+KNN Macro F1 0.6418 0.4193 0.4139
+KNN Weighted F1 0.6966 0.5065 0.5016
+KNN Within-one acc. 0.9059 0.8472 0.8407
+KNN Elapsed search/fit (s) 26.6 - -
+GaussianNB Accuracy 0.5219 0.5160 0.5100
+GaussianNB Balanced acc. 0.3628 0.3519 0.3460
+GaussianNB Macro precision 0.4200 0.4068 0.3994
+GaussianNB Macro recall 0.3628 0.3519 0.3460
+GaussianNB Macro F1 0.3616 0.3516 0.3444
+GaussianNB Weighted F1 0.4691 0.4622 0.4566
+GaussianNB Within-one acc. 0.8387 0.8333 0.8352
+GaussianNB Elapsed search/fit (s) 0.1 - -
+The  final  candidate  is  HistGradientBoosting  with 
+engineered features. Its validation macro-F1 was 0.4869, 
+compared with 0.4847 for engineered Random Forest and 
+0.4813  for  original-feature  HistGradientBoosting.  The 
+selection  rule  was  highest  validation  macro-F1,  then 
+higher validation accuracy, then the smaller absolute train-
+validation  macro-F1  gap.  The  selected  model  used 
+learning_rate=0.03,  max_depth=6,  max_iter=200,  and 
+min_samples_leaf=50. Its train-validation gap was 0.0885. 
+The original-feature Random Forest had a much larger 
+0.3951 gap, despite validation accuracy of 0.5470; this is 
+an overfitting warning and it was not selected.
+The held-out confusion matrices in Figs. 9-16 show a 
+consistent  difficulty  with  the  two  middle  groups.  The 
+extreme groups are recalled more often, while visits in 36-
+52 and 53-69 are frequently assigned to adjacent classes. 
+GaussianNB especially favors ge70. The final model is 
+correct on about 54% of test visits exactly, but about 86% 
+of  predictions  fall  in  the  true  group  or  a  neighboring 
+group. Table III gives the complete test metrics; no test 
+result was used to tune a parameter.
+The  SVM  matrix  in  Fig.  9  shows  more  accurate 
+assignments at the two extremes than in the middle bins; 
+36-52 is commonly confused with 53-69.
+Figure 9. SVM test confusion matrices: counts and row-normalized 
+proportions.
+Figure 10 shows that KNN also favors the extreme bins, 
+but recall for 36-52 is particularly weak.
+Figure 10. KNN test confusion matrices: counts and row-normalized 
+proportions.
+The baseline Random Forest matrix in Fig. 11 captures 
+many 0-35 and ge70 visits but spreads middle-class cases 
+across adjacent bins.
+Figure 11. Random Forest test confusion matrices: counts and row-
+normalized proportions.
+Figure  12  shows  a  more  even  recall  pattern  for  the 
+Decision  Tree  than  KNN,  although  the  53-69  group 
+remains difficult.
+
+Figure 12. Decision Tree test confusion matrices: counts and row-
+normalized proportions.
+The  original-feature  HistGradientBoosting  matrix  in 
+Fig.  13  has  a  similar  pattern:  the  extreme  groups  are 
+recovered more reliably than the middle groups.
+Figure 13. Original-feature HistGradientBoosting test confusion 
+matrices.
+Figure  14  shows  that  engineered  Random  Forest 
+improves  some  adjacent  assignments,  but  it  does  not 
+remove the middle-class confusion.
+Figure 14. Engineered Random Forest test confusion matrices.
+The selected model matrix in Fig. 15 has the strongest 
+practical pattern among the candidates for this task, but it 
+still confuses a substantial share of 36-52 and 53-69 visits.
+Figure 15. Selected engineered HistGradientBoosting test confusion 
+matrices.
+GaussianNB in Fig. 16 predicts ge70 for a large fraction 
+of  visits.  Its  high  ge70  recall  does  not  translate  into 
+balanced  class  performance,  consistent  with  its  lower 
+macro-F1.
+Figure 16. GaussianNB test confusion matrices: counts and row-
+normalized proportions.
+Figures 17-20 summarize feature reliance rather than 
+causal  effects.  The  Decision  Tree  and  Random  Forest 
+plots rank SHRM-related inputs highly. The final-model 
+permutation plot also ranks SHRM_raw, RPE_raw, and 
+IRF_raw near the top. These rankings describe this fitted 
+model  and  dataset  only;  they  do  not  establish  clinical 
+importance.
+Figure 17. Decision Tree feature importance.
+Figure 18. Original-feature Random Forest feature importance.
+
+Figure 19. Engineered Random Forest feature importance.
+Figure 20. Validation permutation importance for the selected 
+engineered HistGradientBoosting model.
+The depth-limited tree in Fig. 21 is a visualization of 
+the  Decision  Tree  truncated  to  depth  three,  not  a 
+separately selected model. Fig. 22 reports final-model per-
+class  precision,  recall,  and  F1.  The  36-52  group  is 
+correctly recalled only about 35% of the time; the 53-69 
+group is similarly difficult. This class-level view explains 
+why overall accuracy alone would hide errors in the less 
+frequent classes.
+Figure 21. Decision Tree visualization limited to depth three.
+Figure 22. Per-class precision, recall, and F1 for the selected final 
+model on the test set.
+The  GUI  accepts  the  eight  raw  OCT  volumes, 
+DaysSinceBaseline,  Eye,  FirstTreatedEye,  Gender, 
+grouped_ethnicity, and grouped_age. It uses saved scaler 
+and  encoder  artifacts,  applies  the  same  log1p  and 
+engineered-feature  logic,  and  follows  the  saved  model 
+column  order  without  refitting.  Empty,  non-numeric, 
+negative volume, and zero Neurosensory/RPE inputs are 
+rejected; values above the saved 99.9th percentile produce 
+a  warning.  The  interface  displays  the  predicted  class, 
+probabilities, confidence, a probability chart, and session 
+history. Its low/moderate/high labels are descriptive: low 
+is below 0.50, moderate is 0.50 to below 0.75, and high is 
+at least 0.75; a top-two probability gap below 0.10 triggers 
+an uncertainty note. The examples menu draws a typical 
+test row from each true class. The pipeline test passed four 
+tests, including prediction parity on 20 seeded test rows, 
+invalid-input  rejection,  high-value  warnings,  and  valid 
+class-example  probabilities.  The  application  states: 
+“Educational model for a university project. Not a medical 
+device. Do not use for clinical decisions.” [2], [6], [7]
+III. DATA UNITS
+The source records store the eight OCT measurements 
+as raw voxel-volume values. We retain those raw numbers 
+for the GUI and alongside their log1p-scaled copies. The 
+paper  reports  physical  volumes  in  mm3  for  its  own 
+analysis, but the project CSV and GUI label these inputs 
+as raw voxel volume; we therefore do not convert the 
+project values to mm3 [1].
+DaysSinceBaseline is recorded in days. StandardScaler 
+produces  dimensionless  transformed  numeric  features 
+from  the  training  distribution.  The  one-hot  categorical 
+fields  and  ordinal  age  field  are  encoded  features,  not 
+physical measurements. No unit conversion is applied to 
+an OCT volume or to the visit interval. [2]
+IV. LIMITATIONS AND LEAKAGE PREVENTION
+A row-wise random split would leak patient-specific 
+information across train, validation, and test because each 
+patient contributes multiple visits and may contribute both 
+eyes. Grouping by ID prevents that overlap. We also avoid 
+fitting the scaler or encoders on validation or test data, 
+avoid selecting parameters on the test set, and avoid using 
+VA  from  earlier  visits  as  a  feature.  The  remaining 
+limitation is that OCT volumes and basic demographics 
+do  not  determine  visual  acuity  precisely:  the  middle 
+classes overlap, the class distribution is imbalanced, and 
+exact test accuracy is only moderate. This system is an 
+educational  prototype,  not  a  clinical  tool  or  medical 
+device.
+REFERENCES
+[1] G.  Moraes  et  al.,  “Quantifying  Changes  on  OCT  in  Eyes  Receiving 
+Treatment  for  Neovascular  Age-Related  Macular  Degeneration,” 
+Ophthalmology  Science,  vol.  4,  article  100570,  2024,  doi: 
+10.1016/j.xops.2024.100570.
+[2] scikit-learn developers, scikit-learn, version 1.9.0, Python machine-learning 
+library.
+[3] The pandas development team, pandas, version 3.0.5, Python data-analysis 
+library.
+[4] NumPy Developers, NumPy, version 2.4.3, Python numerical-computing 
+library.
+[5] Matplotlib  Development  Team,  Matplotlib,  version  3.11.1,  and  seaborn 
+developers, seaborn, version 0.13.2, Python plotting libraries.
+[6] Joblib developers, joblib, version 1.6.0, Python persistence library.
+[7] Python  Software  Foundation,  Python,  version  3.14.3,  programming 
+language and runtime.
+
